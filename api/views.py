@@ -284,10 +284,16 @@ def registrar_flag(request):
                 status=status.HTTP_404_NOT_FOUND
             )
 
-        # 4. Evitar duplicados
+        # 4. Evitar duplicados (mismo token o flag pendiente para la misma máquina)
         if Flag.objects.filter(token=token).exists():
             return Response(
                 {'status': 'error', 'message': 'FLAG ya registrada'},
+                status=status.HTTP_409_CONFLICT
+            )
+
+        if Flag.objects.filter(maquina=maquina, usada=False).exists():
+            return Response(
+                {'status': 'error', 'message': 'Ya hay una FLAG pendiente de canjear para esta máquina'},
                 status=status.HTTP_409_CONFLICT
             )
 

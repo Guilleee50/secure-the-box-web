@@ -2,13 +2,41 @@
 
 # Script de instalación para Secure The Box en Ubuntu/Debian
 
+# --- Detección de distribución y entorno de escritorio ---
+DISTRO="unknown"
+DISTRO_VERSION=""
+if [ -f /etc/os-release ]; then
+    . /etc/os-release
+    DISTRO="${ID:-unknown}"
+    DISTRO_VERSION="${VERSION_ID:-}"
+fi
+
+DE=$(echo "${XDG_CURRENT_DESKTOP:-${DESKTOP_SESSION:-unknown}}" | tr '[:upper:]' '[:lower:]')
+
+echo "Distribución detectada: $DISTRO $DISTRO_VERSION"
+echo "Entorno de escritorio detectado: $DE"
+
+# Verificar que es Ubuntu o Debian (o derivados)
+case "$DISTRO" in
+    ubuntu|debian|linuxmint|pop|kali|raspbian) ;;
+    *)
+        echo "Advertencia: distribución '$DISTRO' no probada. Continuando de todos modos..."
+        ;;
+esac
+
 # 1. Actualizar la lista de paquetes
 echo "Actualizando la lista de paquetes..."
 sudo apt update
 
 # 2. Instalar dependencias del sistema
 echo "Instalando dependencias del sistema..."
-sudo apt install -y python3-tk python3-venv git openssh-server nano docker.io docker-buildx
+
+# docker-buildx no está disponible en todas las versiones/repos de Debian
+BASE_PKGS="python3-tk python3-venv git openssh-server nano docker.io"
+if apt-cache show docker-buildx &>/dev/null 2>&1; then
+    BASE_PKGS="$BASE_PKGS docker-buildx"
+fi
+sudo apt install -y $BASE_PKGS
 
 # Identificar al usuario real (incluso si se usa sudo) y configurar permisos de Docker
 TARGET_USER=${SUDO_USER:-$USER}
@@ -35,7 +63,6 @@ if [ -d "$REPO_DIR" ]; then
 else
     echo "Clonando el repositorio '$REPO_DIR'..."
     git clone "$REPO_URL"
-    # Verificar si la clonación fue exitosa
     if [ ! -d "$REPO_DIR" ]; then
         echo "Error: No se pudo clonar el repositorio. Saliendo."
         exit 1
@@ -55,17 +82,14 @@ source venv/bin/activate
 echo "Instalando dependencias de Python desde requirements.txt..."
 pip install -r requirements.txt
 
-# 7. Crear el acceso directo (.desktop) en el sistema del usuario
-echo "Configurando el lanzador de la aplicación en Ubuntu..."
-# Obtenemos la ruta absoluta del directorio actual (el repo)
+# 7. Crear el acceso directo (.desktop) según la distribución y el entorno de escritorio
 APP_DIR=$(pwd)
 DESKTOP_DIR="$HOME/.local/share/applications"
 DESKTOP_FILE="$DESKTOP_DIR/secure-the-box.desktop"
 
-# Nos aseguramos de que el directorio de aplicaciones existe
 mkdir -p "$DESKTOP_DIR"
 
-# Creamos el archivo de configuración usando las rutas absolutas y el Path
+echo "Creando lanzador de escritorio..."
 cat <<EOF > "$DESKTOP_FILE"
 [Desktop Entry]
 Version=1.0
@@ -79,13 +103,76 @@ Type=Application
 Categories=Education;Utility;
 EOF
 
-# Le damos permisos de ejecución al lanzador
 chmod +x "$DESKTOP_FILE"
-echo "Lanzador creado con éxito."
+
+# --- Activación del lanzador según entorno ---
+
+# GNOME (Ubuntu 22.04+ y Debian con GNOME): marcar como trusted
+if [[ "$DE" == *"gnome"* ]] || [[ "$DE" == *"ubuntu"* ]]; then
+    if command -v gio &>/dev/null; then
+        gio set "$DESKTOP_FILE" metadata::trusted true
+        echo "Lanzador marcado como trusted (GNOME)."
+    elif command -v dbus-launch &>/dev/null; then
+        # Fallback si gio no está disponible pero hay dbus
+        dbus-launch gio set "$DESKTOP_FILE" metadata::trusted true 2>/dev/null || true
+    fi
+fi
+
+# KDE Plasma (Debian/Ubuntu con KDE)
+if [[ "$DE" == *"kde"* ]] || [[ "$DE" == *"plasma"* ]]; then
+    # En KDE el .desktop en ~/.local/share/applications funciona directamente;
+    # se fuerza la actualización de la caché de aplicaciones si está disponible
+    if command -v kbuildsycoca5 &>/dev/null; then
+        kbuildsycoca5 --noincremental 2>/dev/null || true
+    elif command -v kbuildsycoca6 &>/dev/null; then
+        kbuildsycoca6 --noincremental 2>/dev/null || true
+    fi
+    echo "Caché de aplicaciones KDE actualizada."
+fi
+
+# XFCE (común en Debian)
+if [[ "$DE" == *"xfce"* ]]; then
+    if command -v xdg-desktop-menu &>/dev/null; then
+        xdg-desktop-menu install --novendor "$DESKTOP_FILE" 2>/dev/null || true
+        echo "Lanzador registrado en el menú XFCE."
+    fi
+fi
+
+# Actualizar la base de datos de aplicaciones (funciona en todos los entornos)
+if command -v update-desktop-database &>/dev/null; then
+    update-desktop-database "$DESKTOP_DIR" 2>/dev/null || true
+fi
+
+echo "Lanzador creado con éxito en: $DESKTOP_FILE"
+
+# En Ubuntu también copiar al escritorio si existe, para mayor visibilidad
+DESKTOP_HOME="$HOME/Desktop"
+if [ ! -d "$DESKTOP_HOME" ]; then
+    DESKTOP_HOME="$HOME/Escritorio"
+fi
+if [ -d "$DESKTOP_HOME" ]; then
+    cp "$DESKTOP_FILE" "$DESKTOP_HOME/secure-the-box.desktop"
+    chmod +x "$DESKTOP_HOME/secure-the-box.desktop"
+    if command -v gio &>/dev/null; then
+        gio set "$DESKTOP_HOME/secure-the-box.desktop" metadata::trusted true 2>/dev/null || true
+    fi
+    echo "Icono copiado también al escritorio: $DESKTOP_HOME"
+fi
 
 # 8. Mensajes finales
 echo -e "\nInstalación completada con éxito."
-echo "¡Ya puedes buscar 'Secure The Box' en el menú de aplicaciones de Ubuntu para lanzarla directamente con su icono!"
+case "$DISTRO" in
+    ubuntu)
+        echo "Busca 'Secure The Box' en el menú de aplicaciones de Ubuntu para lanzarla."
+        ;;
+    debian)
+        echo "Busca 'Secure The Box' en el menú de aplicaciones ($DE)."
+        echo "Si no aparece de inmediato, cierra sesión y vuelve a entrar."
+        ;;
+    *)
+        echo "Busca 'Secure The Box' en el menú de aplicaciones."
+        ;;
+esac
 echo -e "\nSi prefieres ejecutarla manualmente por terminal, navega al directorio del proyecto ($REPO_DIR) y ejecuta:"
 echo "  source venv/bin/activate"
 echo "  python3 app.py"
