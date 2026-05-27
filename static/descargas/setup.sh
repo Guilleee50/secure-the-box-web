@@ -84,13 +84,22 @@ pip install -r requirements.txt
 
 # 7. Crear el acceso directo (.desktop) según la distribución y el entorno de escritorio
 APP_DIR=$(pwd)
-DESKTOP_DIR="$HOME/.local/share/applications"
-DESKTOP_FILE="$DESKTOP_DIR/secure-the-box.desktop"
 
-mkdir -p "$DESKTOP_DIR"
+# En Ubuntu: instalar a nivel de sistema (/usr/share/applications) para todos los usuarios
+# En el resto: instalar solo para el usuario actual (~/.local/share/applications)
+if [[ "$DISTRO" == "ubuntu" ]]; then
+    DESKTOP_DIR="/usr/share/applications"
+    DESKTOP_FILE="$DESKTOP_DIR/secure-the-box.desktop"
+    echo "Instalando lanzador a nivel de sistema (todos los usuarios)..."
+else
+    DESKTOP_DIR="$HOME/.local/share/applications"
+    DESKTOP_FILE="$DESKTOP_DIR/secure-the-box.desktop"
+    mkdir -p "$DESKTOP_DIR"
+    echo "Instalando lanzador solo para el usuario actual..."
+fi
 
 echo "Creando lanzador de escritorio..."
-cat <<EOF > "$DESKTOP_FILE"
+sudo tee "$DESKTOP_FILE" > /dev/null <<EOF
 [Desktop Entry]
 Version=1.0
 Name=Secure The Box
@@ -103,7 +112,7 @@ Type=Application
 Categories=Education;Utility;
 EOF
 
-chmod +x "$DESKTOP_FILE"
+sudo chmod 644 "$DESKTOP_FILE"
 
 # --- Activación del lanzador según entorno ---
 
@@ -120,7 +129,7 @@ fi
 
 # KDE Plasma (Debian/Ubuntu con KDE)
 if [[ "$DE" == *"kde"* ]] || [[ "$DE" == *"plasma"* ]]; then
-    # En KDE el .desktop en ~/.local/share/applications funciona directamente;
+    # En KDE el .desktop funciona directamente;
     # se fuerza la actualización de la caché de aplicaciones si está disponible
     if command -v kbuildsycoca5 &>/dev/null; then
         kbuildsycoca5 --noincremental 2>/dev/null || true
@@ -140,7 +149,7 @@ fi
 
 # Actualizar la base de datos de aplicaciones (funciona en todos los entornos)
 if command -v update-desktop-database &>/dev/null; then
-    update-desktop-database "$DESKTOP_DIR" 2>/dev/null || true
+    sudo update-desktop-database "$DESKTOP_DIR" 2>/dev/null || true
 fi
 
 echo "Lanzador creado con éxito en: $DESKTOP_FILE"
@@ -163,7 +172,7 @@ fi
 echo -e "\nInstalación completada con éxito."
 case "$DISTRO" in
     ubuntu)
-        echo "Busca 'Secure The Box' en el menú de aplicaciones de Ubuntu para lanzarla."
+        echo "Busca 'Secure The Box' en el menú de aplicaciones de Ubuntu para lanzarla (disponible para todos los usuarios)."
         ;;
     debian)
         echo "Busca 'Secure The Box' en el menú de aplicaciones ($DE)."
