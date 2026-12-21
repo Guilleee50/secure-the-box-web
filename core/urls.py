@@ -21,7 +21,7 @@ from django.views.generic import TemplateView
 from django.contrib.auth import views as auth_views
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from rest_framework.permissions import IsAdminUser
-from api.views import register_view, docs_view, panel_view, validar_maquina, normativa_view, aceptar_normativa, get_user_data, home_view, registrar_flag, canjear_flag
+from api.views import register_view, docs_view, panel_view, normativa_view, aceptar_normativa, get_user_data, home_view, registrar_flag, canjear_flag
 from two_factor.urls import urlpatterns as tf_urls
 
 urlpatterns = [
@@ -39,7 +39,6 @@ urlpatterns = [
     # Rutas de la API
     path('api/schema/', SpectacularAPIView.as_view(permission_classes=[IsAdminUser]), name='schema'),
     path('api/docs/', SpectacularSwaggerView.as_view(url_name='schema', permission_classes=[IsAdminUser]), name='swagger-ui'),
-    path('api/v1/validar/', views.validar_maquina, name='api_validar_maquina'),
     path('api/v1/get_user_data', views.get_user_data, name='api_get_user_data'),
     # Sistema de FLAGS
     path('api/v1/flags/registrar/', registrar_flag, name='api_registrar_flag'),

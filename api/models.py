@@ -42,6 +42,7 @@ class Flag(models.Model):
     usada_en  = models.DateTimeField(null=True, blank=True)
 
     FLAG_TTL_MINUTOS = 30  # La FLAG caduca a los 30 minutos
+    MARGEN_RELOJ_SEGUNDOS = 60  # Diferencia admitida si el reloj del cliente va adelantado
 
     def __str__(self):
         estado = "usada" if self.usada else "disponible"

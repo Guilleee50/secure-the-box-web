@@ -90,65 +90,6 @@ def panel_view(request):
     return render(request, 'panel.html', context)
 
 @extend_schema(
-    summary="Validar resolución de máquina",
-    description="Recibe la API Key del usuario y el nombre de la máquina para sumar puntos.",
-    request={
-        'application/json': {
-            'type': 'object',
-            'properties': {
-                'api_key': {'type': 'string', 'example': 'tu_api_key_aqui'},
-                'maquina': {'type': 'string', 'example': 'Docker_Hardening_01'},
-            },
-            'required': ['api_key', 'maquina']
-        }
-    },
-    responses={200: dict, 400: dict, 401: dict, 404: dict}
-)
-@api_view(['POST']) # Sustituye a @csrf_exempt y @require_POST
-def validar_maquina(request):
-    try:
-        # 1. Leer los datos enviados por el script de la máquina usando DRF
-        api_key = request.data.get('api_key')
-        maquina_nombre = request.data.get('maquina')
-
-        # Validar que nos envían todo lo necesario
-        if not api_key or not maquina_nombre:
-            return Response({'status': 'error', 'message': 'Faltan parámetros: api_key o maquina'}, status=status.HTTP_400_BAD_REQUEST)
-
-        # 2. Buscar al agente por su API Key
-        try:
-            perfil = SOCProfile.objects.get(api_key=api_key)
-        except SOCProfile.DoesNotExist:
-            return Response({'status': 'error', 'message': 'API Key inválida o Agente no encontrado'}, status=status.HTTP_401_UNAUTHORIZED)
-
-        # 3. Buscar la máquina en la base de datos
-        try:
-            maquina = Maquina.objects.get(nombre=maquina_nombre)
-        except Maquina.DoesNotExist:
-            return Response({'status': 'error', 'message': 'Máquina no reconocida por el sistema'}, status=status.HTTP_404_NOT_FOUND)
-
-        # 4. Comprobar si el usuario ya ha completado esta máquina antes
-        if perfil.maquinas_completadas.filter(id=maquina.id).exists():
-            return Response({'status': 'error', 'message': 'Máquina ya completada anteriormente'}, status=status.HTTP_400_BAD_REQUEST)
-
-        # 5. ¡Éxito! Añadir la máquina a su lista
-        # (La señal en models.py sumará los puntos automáticamente)
-        perfil.maquinas_completadas.add(maquina)
-        perfil.refresh_from_db() # Refrescamos para obtener el nuevo total de puntos
-
-        # Responder al script de la máquina con éxito
-        return Response({
-            'status': 'success',
-            'message': '¡Reto superado! Puntos añadidos a tu perfil.',
-            'puntos_ganados': maquina.puntos,
-            'puntos_totales': perfil.puntos_totales
-        }, status=status.HTTP_200_OK)
-
-    except Exception as e:
-        return Response({'status': 'error', 'message': f'Error interno del servidor: {str(e)}'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-
-
-@extend_schema(
     summary="Obtener datos del agente",
     request={'application/json': {'type': 'object', 'properties': {'api_key': {'type': 'string'}}}},
     responses={200: dict}
@@ -194,6 +135,15 @@ def get_user_data(request):
 # ===========================================================
 # --- SISTEMA DE FLAGS ---
 # ===========================================================
+
+def _flag_caducada(creada_en) -> bool:
+    """
+    True si la FLAG no está dentro de su ventana de validez: ni más vieja que el
+    límite ni con fecha futura (salvo un pequeño margen entre relojes).
+    """
+    edad = (timezone.now() - creada_en).total_seconds()
+    return not -Flag.MARGEN_RELOJ_SEGUNDOS <= edad <= Flag.FLAG_TTL_MINUTOS * 60
+
 
 def _verificar_hmac_flag(token: str) -> bool:
     """
@@ -259,7 +209,14 @@ def registrar_flag(request):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # 2. Extraer timestamp del token y calcular caducidad
+        # 2. La máquina que se registra tiene que ser la que va firmada en el token
+        if token.split('-')[1] != maquina_slug:
+            return Response(
+                {'status': 'error', 'message': 'FLAG inválida: es de otra máquina'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # 3. Extraer timestamp del token y calcular caducidad
         try:
             ts_unix = int(token.split('-')[2])
             creada_en = datetime.datetime.fromtimestamp(ts_unix, tz=datetime.timezone.utc)
@@ -269,13 +226,13 @@ def registrar_flag(request):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        if (timezone.now() - creada_en).total_seconds() > Flag.FLAG_TTL_MINUTOS * 60:
+        if _flag_caducada(creada_en):
             return Response(
                 {'status': 'error', 'message': 'FLAG caducada'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # 3. Buscar la máquina
+        # 4. Buscar la máquina
         try:
             maquina = Maquina.objects.get(nombre=maquina_slug)
         except Maquina.DoesNotExist:
@@ -284,20 +241,22 @@ def registrar_flag(request):
                 status=status.HTTP_404_NOT_FOUND
             )
 
-        # 4. Evitar duplicados (mismo token o flag pendiente para la misma máquina)
+        # 5. Evitar duplicados (mismo token o flag pendiente para la misma máquina).
+        # Las caducadas no cuentan: si no, una FLAG sin canjear bloqueaba la máquina para siempre
         if Flag.objects.filter(token=token).exists():
             return Response(
                 {'status': 'error', 'message': 'FLAG ya registrada'},
                 status=status.HTTP_409_CONFLICT
             )
 
-        if Flag.objects.filter(maquina=maquina, usada=False).exists():
+        limite = timezone.now() - datetime.timedelta(minutes=Flag.FLAG_TTL_MINUTOS)
+        if Flag.objects.filter(maquina=maquina, usada=False, creada_en__gte=limite).exists():
             return Response(
                 {'status': 'error', 'message': 'Ya hay una FLAG pendiente de canjear para esta máquina'},
                 status=status.HTTP_409_CONFLICT
             )
 
-        # 5. Guardar la FLAG
+        # 6. Guardar la FLAG
         Flag.objects.create(token=token, maquina=maquina, creada_en=creada_en)
 
         return Response(
@@ -362,7 +321,7 @@ def canjear_flag(request):
             status=status.HTTP_400_BAD_REQUEST
         )
 
-    if (timezone.now() - creada_en).total_seconds() > Flag.FLAG_TTL_MINUTOS * 60:
+    if _flag_caducada(creada_en):
         return Response(
             {'status': 'error', 'message': f'FLAG caducada (límite: {Flag.FLAG_TTL_MINUTOS} min)'},
             status=status.HTTP_400_BAD_REQUEST
