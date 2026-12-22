@@ -25,10 +25,15 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = config('SECRET_KEY')
 
 # Secreto compartido con el repo de máquinas para firmar/verificar FLAGS
-FLAG_SECRET = config('FLAG_SECRET', default='insecure-default-change-me')
+# (sin valor por defecto: es mejor no arrancar que firmar con una clave conocida)
+FLAG_SECRET = config('FLAG_SECRET')
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = config('DEBUG', default=False, cast=bool)
+
+# Proxies de confianza delante de Django. Decide de dónde sale la IP del cliente:
+# 0 = conexión directa (X-Forwarded-For se ignora), 1 = solo nginx, 2 = Cloudflare + nginx
+NUM_PROXIES = config('NUM_PROXIES', default=0 if DEBUG else 1, cast=int)
 
 ALLOWED_HOSTS = ['securethebox.cat', 'www.securethebox.cat', 'localhost', '127.0.0.1']
 
@@ -57,6 +62,7 @@ INSTALLED_APPS = [
 ]
 
 REST_FRAMEWORK = {
+    'NUM_PROXIES': NUM_PROXIES,  # Sin esto, cambiar X-Forwarded-For saltaba el límite de peticiones
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
     'DEFAULT_THROTTLE_CLASSES': [
         'rest_framework.throttling.AnonRateThrottle',
@@ -163,6 +169,10 @@ LOGOUT_REDIRECT_URL = 'home'
 # Axes configuration
 AXES_FAILURE_LIMIT = 5
 AXES_COOLOFF_TIME = 1  # Tiempo en horas para desbloquear la cuenta después de alcanzar el límite de intentos fallidos
+# Bloquea la pareja usuario + IP, con la IP real: detrás de nginx todos compartían la del proxy
+# y 5 fallos de cualquiera dejaban fuera al resto
+AXES_LOCKOUT_PARAMETERS = [['username', 'ip_address']]
+AXES_CLIENT_IP_CALLABLE = 'core.red.ip_cliente'
 AXES_LOCKOUT_URL = '/lockout/'  # Ruta a la página de bloqueo personalizada
 
 # Security settings

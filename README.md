@@ -16,7 +16,7 @@
 |---|---|
 | Backend | Python 3.12, Django 6.0, Django REST Framework 3.17 |
 | Frontend | HTML5, TailwindCSS 3.4 |
-| Autenticación | `django-two-factor-auth` (2FA TOTP), `django-axes` (bloqueo por IP) |
+| Autenticación | `django-two-factor-auth` (2FA TOTP), `django-axes` (bloqueo por usuario e IP) |
 | API Docs | `drf-spectacular` (OpenAPI 3 + Swagger UI) |
 | Base de datos | MariaDB (producción) |
 | Servidor | Nginx (proxy inverso) + Gunicorn (WSGI) |
@@ -59,7 +59,6 @@ Script de validación (máquina local)
 
 | Método | Ruta | Descripción | Auth |
 |---|---|---|---|
-| POST | `/api/v1/validar/` | Validar máquina por API Key (flujo legacy) | API Key |
 | POST | `/api/v1/get_user_data` | Obtener datos del agente | API Key |
 | POST | `/api/v1/flags/registrar/` | Depositar FLAG firmada (llamado por el script) | HMAC |
 | POST | `/api/v1/flags/canjear/` | Canjear FLAG por puntos | Sesión web |
@@ -149,14 +148,29 @@ python manage.py runserver
 | `DB_HOST` | Host de MariaDB | No (default: `localhost`) |
 | `DB_PORT` | Puerto de MariaDB | No (default: `3306`) |
 | `FLAG_SECRET` | Secreto HMAC compartido con el script de validación | Sí |
+| `NUM_PROXIES` | Proxies de confianza delante de Django: `0` directo, `1` nginx, `2` Cloudflare + nginx | No (default: `1`; `0` con `DEBUG=True`) |
+
+---
+
+## Tests
+
+Cada ataque conocido tiene su test. No necesitan `.env` ni MariaDB:
+
+```bash
+python manage.py test --settings=core.settings_test
+```
 
 ---
 
 ## Seguridad
 
-- 2FA obligatorio en el flujo de login.
-- Bloqueo por IP tras 5 intentos fallidos (desbloqueo automático en 1 hora).
+- 2FA opcional (TOTP): cada usuario lo activa desde su panel.
+- Bloqueo por usuario e IP tras 5 intentos fallidos (desbloqueo automático en 1 hora).
 - FLAGS firmadas con HMAC-SHA256 con caducidad de 30 minutos.
 - HTTPS forzado en producción con redirección SSL y cookies seguras.
 - Cabeceras: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `X-XSS-Protection`.
 - Swagger UI restringido a administradores (o `DEBUG=True`).
+
+### Limitación conocida: el ranking se basa en la confianza
+
+HMAC usa la misma clave para firmar y para comprobar, y quien firma es la aplicación que se ejecuta en el ordenador del jugador. Quien extraiga la clave puede fabricarse FLAGS. Resolverlo exige que sea el servidor quien audite las máquinas.
